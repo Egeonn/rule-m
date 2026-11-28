@@ -106,7 +106,7 @@
     X:
       type: http
       behavior: classical
-      format: yaml
+      format: text
       url: https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/X.txt
 
 - path: output/Twitch.mrs
@@ -116,7 +116,7 @@
     Twitch:
       type: http
       behavior: classical
-      format: yaml
+      format: text
       url: https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/Twitch.txt
 
 - path: output/Emby.mrs
@@ -136,7 +136,7 @@
     Facebook:
       type: http
       behavior: classical
-      format: yaml
+      format: text
       url: https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/Facebook.txt
 
 - path: output/Microsoft.mrs
@@ -146,7 +146,7 @@
     Microsoft:
       type: http
       behavior: classical
-      format: yaml
+      format: text
       url: https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/Microsoft.txt
 
 - path: output/Google.mrs
@@ -156,7 +156,7 @@
     Google:
       type: http
       behavior: classical
-      format: yaml
+      format: text
       url: https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/Google.txt
 
 - path: output/Apple.mrs
