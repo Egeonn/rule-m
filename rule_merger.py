@@ -26,6 +26,9 @@ RULE_ALIAS = {
 }
 
 MIHOMO_CLASSICAL_TYPES = {
+    'AND',
+    'OR',
+    'NOT',
     'DOMAIN-KEYWORD',
     'DOMAIN-WILDCARD',
     'DOMAIN-REGEX',
