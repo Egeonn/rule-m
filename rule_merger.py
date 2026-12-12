@@ -2,20 +2,22 @@ import ipaddress
 import logging
 import re
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 
 SOURCES_FILE = Path('sources.txt')
-OUTPUT_DIR = Path('rules')
+OUTPUT_DIR = Path('output')
 MIHOMO_BIN = 'mihomo'
 
 LABEL_RE = re.compile(r'^[a-zA-Z0-9_]([a-zA-Z0-9_-]*[a-zA-Z0-9_])?$')
 
-# 兼容 Surge / Loon / Quantumult X 常见别名
 RULE_ALIAS = {
     'HOST': 'DOMAIN',
     'HOST-SUFFIX': 'DOMAIN-SUFFIX',
@@ -23,7 +25,6 @@ RULE_ALIAS = {
     'DEST-PORT': 'DST-PORT',
 }
 
-# Mihomo classical 支持的剩余规则类型（过滤 USER-AGENT / URL-REGEX 等 iOS 独占规则）
 MIHOMO_CLASSICAL_TYPES = {
     'DOMAIN-KEYWORD',
     'DOMAIN-WILDCARD',
@@ -39,7 +40,29 @@ MIHOMO_CLASSICAL_TYPES = {
 }
 
 
+def fail(msg: str) -> None:
+    logging.error(msg)
+    sys.exit(1)
+
+
+def create_session() -> requests.Session:
+    session = requests.Session()
+    retry = Retry(
+        total=3,
+        backoff_factor=2,
+        status_forcelist=(429, 500, 502, 503, 504),
+        allowed_methods=('GET',),
+    )
+    adapter = HTTPAdapter(max_retries=retry)
+    session.mount('http://', adapter)
+    session.mount('https://', adapter)
+    return session
+
+
 def parse_sources(path: Path) -> dict[str, list[str]]:
+    if not path.exists():
+        fail(f"找不到配置文件: {path}")
+
     groups: dict[str, list[str]] = {}
     current = None
     for raw in path.read_text(encoding='utf-8').splitlines():
@@ -51,6 +74,9 @@ def parse_sources(path: Path) -> dict[str, list[str]]:
             groups.setdefault(current, [])
         elif current and line.startswith(('http://', 'https://')):
             groups[current].append(line)
+
+    if not groups:
+        fail(f"{path} 中未解析到任何有效分组")
     return groups
 
 
@@ -99,29 +125,39 @@ def compile_mrs(behavior: str, rules: list[str], out_path: Path) -> None:
             capture_output=True,
             text=True,
         )
-        if res.returncode == 0:
-            logging.info(f"生成 {out_path.name} ({len(rules)} 条)")
-        else:
-            logging.error(f"编译 {out_path.name} 失败: {res.stderr.strip()}")
+        if res.returncode != 0:
+            fail(f"编译 {out_path.name} 失败: {res.stderr.strip()}")
+        logging.info(f"生成 {out_path.name} ({len(rules)} 条)")
 
 
 def build_all() -> None:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    session = requests.Session()
+    session = create_session()
+    generated_count = 0
 
     for name, urls in parse_sources(SOURCES_FILE).items():
+        if not urls:
+            fail(f"[{name}] 未配置任何 URL")
+
         domains, ipcidrs, classicals = set(), set(), set()
 
         for url in urls:
             try:
                 resp = session.get(url, timeout=30)
                 resp.raise_for_status()
-                for raw in resp.text.splitlines():
-                    line = clean_line(raw)
-                    if line:
-                        classify_line(line, domains, ipcidrs, classicals)
             except Exception as e:
-                logging.error(f"[{name}] 拉取失败 {url}: {e}")
+                fail(f"[{name}] 拉取失败，中断构建: {url} -> {e}")
+
+            if not resp.text.strip():
+                fail(f"[{name}] 上游返回空内容，中断构建: {url}")
+
+            for raw in resp.text.splitlines():
+                line = clean_line(raw)
+                if line:
+                    classify_line(line, domains, ipcidrs, classicals)
+
+        if not (domains or ipcidrs or classicals):
+            fail(f"[{name}] 未解析出任何有效规则，中断构建")
 
         targets = [
             ('domain', sorted(domains), OUTPUT_DIR / f'{name}_domain.mrs'),
@@ -137,6 +173,10 @@ def build_all() -> None:
                 logging.info(f"生成 {path.name} ({len(items)} 条)")
             else:
                 compile_mrs(kind, items, path)
+            generated_count += 1
+
+    if generated_count == 0:
+        fail("未生成任何规则文件，中断构建")
 
 
 if __name__ == '__main__':
