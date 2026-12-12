@@ -1,0 +1,2 @@
+DOMAIN-KEYWORD,-spotify-com
+PROCESS-NAME,com.spotify.music
