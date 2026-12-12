@@ -29,6 +29,7 @@ RULE_ALIAS = {
     'HOST-SUFFIX': 'DOMAIN-SUFFIX',
     'HOST-KEYWORD': 'DOMAIN-KEYWORD',
     'DEST-PORT': 'DST-PORT',
+    'IP6-CIDR': 'IP-CIDR6',
 }
 
 MIHOMO_CLASSICAL_TYPES = {
@@ -186,16 +187,13 @@ def build_all() -> None:
             if line:
                 classify_line(line, domains, ipcidrs, classicals)
 
-        if modes == VALID_MODES:
-            if not (domains or ipcidrs or classicals):
-                fail(f"[{name}] 未解析出任何有效规则，中断构建")
-        else:
-            if 'domain' in modes and not domains:
-                fail(f"[{name}] 指定输出 domain，但未解析出任何域名规则，中断构建")
-            if 'ipcidr' in modes and not ipcidrs:
-                fail(f"[{name}] 指定输出 ipcidr，但未解析出任何 IP 规则，中断构建")
-            if 'classical' in modes and not classicals:
-                fail(f"[{name}] 指定输出 classical，但未解析出任何剩余规则，中断构建")
+        active_has_rules = (
+            ('domain' in modes and bool(domains))
+            or ('ipcidr' in modes and bool(ipcidrs))
+            or ('classical' in modes and bool(classicals))
+        )
+        if not active_has_rules:
+            fail(f"[{name}] 在指定输出类型 {sorted(modes)} 中未解析出任何有效规则，中断构建")
 
         # 1. _domain.mrs
         dom_path = OUTPUT_DIR / f'{name}_domain.mrs'
