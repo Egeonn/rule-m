@@ -16,6 +16,10 @@ SOURCES_FILE = Path('sources.txt')
 OUTPUT_DIR = Path('output')
 MIHOMO_BIN = 'mihomo'
 
+# 空分类占位规则（永不命中真实流量，保证固定产出三件套不 404）
+DUMMY_DOMAIN = 'empty.invalid'
+DUMMY_IPCIDR = '100::/64'
+
 LABEL_RE = re.compile(r'^[a-zA-Z0-9_]([a-zA-Z0-9_-]*[a-zA-Z0-9_])?$')
 
 RULE_ALIAS = {
@@ -119,7 +123,7 @@ def classify_line(line: str, domains: set[str], ipcidrs: set[str], classicals: s
         classicals.add(f'{rtype},{rest}')
 
 
-def compile_mrs(behavior: str, rules: list[str], out_path: Path) -> None:
+def compile_mrs(behavior: str, rules: list[str], out_path: Path, is_dummy: bool = False) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         tmp_txt = Path(tmp) / 'in.txt'
         tmp_txt.write_text('\n'.join(rules) + '\n', encoding='utf-8')
@@ -130,13 +134,13 @@ def compile_mrs(behavior: str, rules: list[str], out_path: Path) -> None:
         )
         if res.returncode != 0:
             fail(f"编译 {out_path.name} 失败: {res.stderr.strip()}")
-        logging.info(f"生成 {out_path.name} ({len(rules)} 条)")
+        tag = '0 条，已写入空占位' if is_dummy else f'{len(rules)} 条'
+        logging.info(f"生成 {out_path.name} ({tag})")
 
 
 def build_all() -> None:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     session = create_session()
-    generated_count = 0
 
     for name, urls in parse_sources(SOURCES_FILE).items():
         if not urls:
@@ -159,27 +163,33 @@ def build_all() -> None:
                 if line:
                     classify_line(line, domains, ipcidrs, classicals)
 
+        # 整组一条有效规则都没有，说明上游异常，依然触发熔断
         if not (domains or ipcidrs or classicals):
             fail(f"[{name}] 未解析出任何有效规则，中断构建")
 
-        targets = [
-            ('domain', sorted(domains), OUTPUT_DIR / f'{name}_domain.mrs'),
-            ('ipcidr', sorted(ipcidrs), OUTPUT_DIR / f'{name}_ipcidr.mrs'),
-            ('classical', sorted(classicals), OUTPUT_DIR / f'{name}_classical.txt'),
-        ]
-        for kind, items, path in targets:
-            if not items:
-                path.unlink(missing_ok=True)
-                continue
-            if kind == 'classical':
-                path.write_text('\n'.join(items) + '\n', encoding='utf-8')
-                logging.info(f"生成 {path.name} ({len(items)} 条)")
-            else:
-                compile_mrs(kind, items, path)
-            generated_count += 1
+        # 1. 固定生成 _domain.mrs
+        dom_path = OUTPUT_DIR / f'{name}_domain.mrs'
+        if domains:
+            compile_mrs('domain', sorted(domains), dom_path)
+        else:
+            compile_mrs('domain', [DUMMY_DOMAIN], dom_path, is_dummy=True)
 
-    if generated_count == 0:
-        fail("未生成任何规则文件，中断构建")
+        # 2. 固定生成 _ipcidr.mrs
+        ip_path = OUTPUT_DIR / f'{name}_ipcidr.mrs'
+        if ipcidrs:
+            compile_mrs('ipcidr', sorted(ipcidrs), ip_path)
+        else:
+            compile_mrs('ipcidr', [DUMMY_IPCIDR], ip_path, is_dummy=True)
+
+        # 3. 固定生成 _classical.txt
+        cls_path = OUTPUT_DIR / f'{name}_classical.txt'
+        if classicals:
+            cls_items = sorted(classicals)
+            cls_path.write_text('\n'.join(cls_items) + '\n', encoding='utf-8')
+            logging.info(f"生成 {cls_path.name} ({len(cls_items)} 条)")
+        else:
+            cls_path.write_text('# empty\n', encoding='utf-8')
+            logging.info(f"生成 {cls_path.name} (0 条，已写入空占位)")
 
 
 if __name__ == '__main__':
