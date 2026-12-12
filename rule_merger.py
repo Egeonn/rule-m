@@ -1,377 +1,143 @@
-import yaml
+import ipaddress
+import logging
+import re
 import subprocess
 import tempfile
+from pathlib import Path
+
 import requests
-import os
-import logging
-from typing import List, Dict, Optional, Literal
-import re
-from dataclasses import dataclass
-from datetime import datetime
 
-# 配置日志
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(levelname)s - %(message)s'
-)
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 
-# 添加常量定义
-RULE_TYPES = {
-    'classical': {'DOMAIN', 'DOMAIN-SUFFIX', 'IP-CIDR', 'IP-CIDR6'},
-    'ipcidr': {'IP-CIDR', 'IP-CIDR6'},
-    'domain': {'DOMAIN', 'DOMAIN-SUFFIX'}
+SOURCES_FILE = Path('sources.txt')
+OUTPUT_DIR = Path('rules')
+MIHOMO_BIN = 'mihomo'
+
+LABEL_RE = re.compile(r'^[a-zA-Z0-9_]([a-zA-Z0-9_-]*[a-zA-Z0-9_])?$')
+
+# 兼容 Surge / Loon / Quantumult X 常见别名
+RULE_ALIAS = {
+    'HOST': 'DOMAIN',
+    'HOST-SUFFIX': 'DOMAIN-SUFFIX',
+    'HOST-KEYWORD': 'DOMAIN-KEYWORD',
+    'DEST-PORT': 'DST-PORT',
 }
 
-DOMAIN_PATTERN = re.compile(r'^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*$')
-IPV4_CIDR_PATTERN = re.compile(r'^(\d{1,3}\.){3}\d{1,3}/\d{1,2}$')
-IPV6_CIDR_PATTERN = re.compile(r'^([0-9a-fA-F:]+)/\d{1,3}$')
-MIHOMO_PATH = 'mihomo'
+# Mihomo classical 支持的剩余规则类型（过滤 USER-AGENT / URL-REGEX 等 iOS 独占规则）
+MIHOMO_CLASSICAL_TYPES = {
+    'DOMAIN-KEYWORD',
+    'DOMAIN-WILDCARD',
+    'DOMAIN-REGEX',
+    'IP-ASN',
+    'SRC-IP-CIDR',
+    'DST-PORT',
+    'SRC-PORT',
+    'PROCESS-NAME',
+    'PROCESS-PATH',
+    'GEOIP',
+    'GEOSITE',
+}
 
 
-@dataclass
-class RuleSource:
-    """规则源配置数据类"""
-    type: Literal['http']  # ✅ 移除了 'file'
-    url: str = ''
-    behavior: Literal['classical', 'ipcidr', 'domain'] = 'classical'
-    format: Literal['text', 'yaml', 'mrs'] = 'yaml'
+def parse_sources(path: Path) -> dict[str, list[str]]:
+    groups: dict[str, list[str]] = {}
+    current = None
+    for raw in path.read_text(encoding='utf-8').splitlines():
+        line = raw.strip()
+        if not line or line.startswith('#'):
+            continue
+        if line.startswith('[') and line.endswith(']'):
+            current = line[1:-1].strip()
+            groups.setdefault(current, [])
+        elif current and line.startswith(('http://', 'https://')):
+            groups[current].append(line)
+    return groups
 
-class RulesMerger:
-    def __init__(self, config_path: str):
-        self.logger = logging.getLogger(__name__)
-        self.config = self._load_config(config_path)
-        self.mihomo_path = MIHOMO_PATH
-        self._transformers = {
-            ('classical', 'ipcidr'): self._classical_to_ipcidr,
-            ('classical', 'domain'): self._classical_to_domain,
-            ('ipcidr', 'classical'): self._ipcidr_to_classical,
-            ('domain', 'classical'): self._domain_to_classical
-        }
 
-    def _load_config(self, path: str) -> dict:
-        """加载配置文件"""
+def clean_line(raw: str) -> str:
+    line = raw.strip()
+    if not line or line.startswith(('#', '//', ';')):
+        return ''
+    return re.split(r'\s+(?:#|//)', line, maxsplit=1)[0].strip()
+
+
+def is_valid_domain(val: str) -> bool:
+    return bool(val) and all(LABEL_RE.match(p) for p in val.split('.'))
+
+
+def classify_line(line: str, domains: set[str], ipcidrs: set[str], classicals: set[str]) -> None:
+    if ',' not in line:
+        return
+
+    rtype, rest = (s.strip() for s in line.split(',', 1))
+    rtype = RULE_ALIAS.get(rtype.upper(), rtype.upper())
+
+    if rtype == 'DOMAIN':
+        d = rest.split(',', 1)[0].strip().lower()
+        if is_valid_domain(d):
+            domains.add(d)
+    elif rtype == 'DOMAIN-SUFFIX':
+        d = rest.split(',', 1)[0].strip().lower().lstrip('.')
+        if is_valid_domain(d):
+            domains.add(f'+.{d}')
+    elif rtype in ('IP-CIDR', 'IP-CIDR6'):
+        cidr = rest.split(',', 1)[0].strip()
         try:
-            with open(path, 'r', encoding='utf-8') as f:
-                return yaml.safe_load(f)
-        except FileNotFoundError:
-            self.logger.error(f"配置文件不存在: {path}")
-            raise
-        except yaml.YAMLError as e:
-            self.logger.error(f"配置文件解析失败: {e}")
-            raise
-    
-    def _fetch_http_rules(self, url: str, rule_format: str, behavior: str = 'classical') -> List[str]:
-        """获取在线规则"""
-        try:
-            response = requests.get(url, timeout=30) # 延长超时时间以适应大规则集
-            response.raise_for_status()
-            
-            content_type = response.headers.get('content-type', '')
-            is_yaml = (rule_format == 'yaml') or (
-                rule_format not in ('mrs', 'text') and
-                ('yaml' in content_type or url.endswith(('.yml', '.yaml')))
-            )
-            
-            if is_yaml:
-                data = yaml.safe_load(response.text)
-                if isinstance(data, dict) and 'payload' in data:
-                    return data['payload'] or []
-                return data or []
-            
-            if rule_format == 'mrs':
-                with tempfile.NamedTemporaryFile(mode='wb', suffix='.mrs', delete=False) as tmp_in:
-                    tmp_in.write(response.content)
-                    tmp_path = tmp_in.name
-                
-                try:
-                    return self._read_mrs_file(tmp_path, behavior)
-                finally:
-                    if os.path.exists(tmp_path):
-                        os.unlink(tmp_path)
+            ipcidrs.add(str(ipaddress.ip_network(cidr, strict=False)))
+        except ValueError:
+            pass
+    elif rtype in MIHOMO_CLASSICAL_TYPES:
+        classicals.add(f'{rtype},{rest}')
 
-            return response.text.splitlines()
-        except Exception as e:
-            self.logger.error(f"获取规则失败 {url}: {str(e)}", exc_info=True)
-            return []
-    
-    def _transform(self, rule: str, source_behavior: str, target_behavior: str) -> Optional[str]:
-        """转换规则格式"""
-        if not rule:
-            return None
-            
-        if source_behavior == target_behavior:
-            validators = {
-                'classical': self._validate_classical_rule,
-                'ipcidr': self._validate_ipcidr_rule,
-                'domain': self._validate_domain_rule
-            }
-            validator = validators.get(source_behavior)
-            if validator:
-                return validator(rule)
-            return rule
-            
-        transformer = self._transformers.get((source_behavior, target_behavior))
-        if not transformer:
-            return None
-            
-        return transformer(rule)
 
-    def _classical_to_ipcidr(self, rule: str) -> Optional[str]:
-        """将经典规则转换为IP-CIDR规则"""
-        parts = rule.split(',')
-        if len(parts) < 2:
-            return None
-        
-        suffix = parts[0].strip()
-        ipcidr = parts[1].strip()
-        if not (suffix == 'IP-CIDR' or suffix == 'IP-CIDR6'):
-            return None
-        return ipcidr
-    
-    def _classical_to_domain(self, rule: str) -> Optional[str]:
-        """将经典规则转换为DOMAIN规则"""
-        parts = rule.split(',')
-        if len(parts) < 2:
-            return None
-        
-        suffix = parts[0].strip()
-        domain = parts[1].strip()
-        if not DOMAIN_PATTERN.match(domain):
-            return None
-            
-        if suffix == 'DOMAIN':
-            return domain
-        elif suffix == 'DOMAIN-SUFFIX':
-            return '+.' + domain
-        return None
-    
-    def _ipcidr_to_classical(self, rule: str) -> Optional[str]:
-        """将IP-CIDR规则转换为经典规则"""
-        if ':' in rule:
-            return "IP-CIDR6," + rule
-        return "IP-CIDR," + rule
-    
-    def _domain_to_classical(self, rule: str) -> Optional[str]:
-        """将DOMAIN规则转换为经典规则"""
-        if rule.startswith('+.'):
-            suffix = rule[2:]
-            if not DOMAIN_PATTERN.match(suffix):
-                return None
-            return f"DOMAIN-SUFFIX,{suffix}"
-        
-        if not DOMAIN_PATTERN.match(rule):
-            return None
-        return f"DOMAIN,{rule}"
-    
-    def _clean_rule(self, rule: str) -> str:
-        """清理规则中的注释内容"""
-        rule = rule.strip()
-        
-        if rule.startswith('#'):
-            return ''
-        
-        parts = re.split(r'\s+#', rule)
-        if len(parts) > 1:
-            rule = parts[0]
-
-        return rule.strip()
-    
-    def _process_source(self, source: Dict, target_behavior: str) -> List[str]:
-        """处理单个规则源"""
-        rules = []
-
-        rule_format = source.get('format', 'yaml')
-        source_behavior = source.get('behavior', 'classical')
-        
-        # ✅ 只保留对 HTTP 在线源的处理，移除本地 file 判断
-        source_type = source.get('type', 'http')
-        if source_type == 'http':
-            # 确保必须要有 URL
-            url = source.get('url')
-            if url:
-                rules = self._fetch_http_rules(url, rule_format, source_behavior)
-            else:
-                self.logger.warning("HTTP 规则源缺失 url 参数，已跳过。")
+def compile_mrs(behavior: str, rules: list[str], out_path: Path) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_txt = Path(tmp) / 'in.txt'
+        tmp_txt.write_text('\n'.join(rules) + '\n', encoding='utf-8')
+        res = subprocess.run(
+            [MIHOMO_BIN, 'convert-ruleset', behavior, 'text', str(tmp_txt), str(out_path)],
+            capture_output=True,
+            text=True,
+        )
+        if res.returncode == 0:
+            logging.info(f"生成 {out_path.name} ({len(rules)} 条)")
         else:
-            self.logger.warning(f"不支持的规则源类型: {source_type}，现仅支持 http 源。")
-            return []
-        
-        """mrs规则后续当作txt格式处理"""
-        if rule_format == 'mrs':
-            rule_format = 'text'
+            logging.error(f"编译 {out_path.name} 失败: {res.stderr.strip()}")
 
-        converted_rules = []
-        for rule in rules:
-            if rule is None:
+
+def build_all() -> None:
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    session = requests.Session()
+
+    for name, urls in parse_sources(SOURCES_FILE).items():
+        domains, ipcidrs, classicals = set(), set(), set()
+
+        for url in urls:
+            try:
+                resp = session.get(url, timeout=30)
+                resp.raise_for_status()
+                for raw in resp.text.splitlines():
+                    line = clean_line(raw)
+                    if line:
+                        classify_line(line, domains, ipcidrs, classicals)
+            except Exception as e:
+                logging.error(f"[{name}] 拉取失败 {url}: {e}")
+
+        targets = [
+            ('domain', sorted(domains), OUTPUT_DIR / f'{name}_domain.mrs'),
+            ('ipcidr', sorted(ipcidrs), OUTPUT_DIR / f'{name}_ipcidr.mrs'),
+            ('classical', sorted(classicals), OUTPUT_DIR / f'{name}_classical.txt'),
+        ]
+        for kind, items, path in targets:
+            if not items:
+                path.unlink(missing_ok=True)
                 continue
-            cleaned_rule = self._clean_rule(rule)
-            transformed_rule = self._transform(cleaned_rule, source_behavior, target_behavior)
-            
-            if not transformed_rule:
-                continue
-            converted_rules.append(transformed_rule)
-        
-        return converted_rules
-    
-    def merge_rules(self) -> None:
-        """合并所有规则并生成文件"""
-        for config in self.config:
-            if 'upstream' not in config or not config.get('path'):
-                continue
-            
-            target_behavior = config.get('behavior', 'classical')
-            target_format = config.get('format', 'yaml')
-            merged_rules = []
+            if kind == 'classical':
+                path.write_text('\n'.join(items) + '\n', encoding='utf-8')
+                logging.info(f"生成 {path.name} ({len(items)} 条)")
+            else:
+                compile_mrs(kind, items, path)
 
-            if(target_format == 'mrs' and target_behavior == 'classical'):
-                self.logger.info(f"{config.get('path')}: mrs格式不支持classical")
-                continue
-            
-            for source_name, source_config in config['upstream'].items():
-                rules = self._process_source(source_config, target_behavior)
-                merged_rules.extend(rules)
-            
-            merged_rules = sorted(set(merged_rules))
-            
-            output_file = config['path']
-            self._write_rules(output_file, merged_rules, target_format, target_behavior)
-    
-    def _write_rules(self, output_path: str, rules: List[str], rule_format: str = 'yaml', behavior: str = 'classical') -> None:
-        """写入规则到文件"""
-        try:
-            output_dir = os.path.dirname(output_path)
-            if output_dir:
-                os.makedirs(output_dir, exist_ok=True)
-
-            if rule_format == 'mrs':
-                with tempfile.NamedTemporaryFile(mode='w', suffix='.tmp', delete=False, encoding='utf-8') as tmp_in:
-                    tmp_path = tmp_in.name
-                    self._write_rules(tmp_path, rules, 'text', behavior)
-
-                try:
-                    if self._convert_to_mrs(tmp_path, output_path, behavior):
-                        self.logger.info(f"已生成 mrs 规则文件: {output_path}, 共 {len(rules)} 条规则")
-                    else:
-                        self.logger.error(f"生成 mrs 规则文件失败: {output_path}")
-                finally:
-                    if os.path.exists(tmp_path):
-                        os.unlink(tmp_path)
-                return
-            
-            with open(output_path, 'w', encoding='utf-8') as f:
-                if not output_path.endswith('.tmp'):
-                    f.write(f"# 更新时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
-                    f.write(f"# 规则数量: {len(rules)}\n")
-                if rule_format == 'yaml':
-                    yaml_str = yaml.dump(
-                        {'payload': rules}, 
-                        allow_unicode=True, 
-                        indent=2,
-                        default_flow_style=False,
-                        sort_keys=False
-                    )
-                    formatted_yaml = yaml_str.replace('\n-', '\n  -')
-                    f.write(formatted_yaml)
-                else:
-                    for rule in rules:
-                        f.write(f"{rule}\n")
-            if not output_path.endswith('.tmp'):
-                self.logger.info(f"已生成规则文件: {output_path}, 共 {len(rules)} 条规则")
-        except Exception as e:
-            self.logger.error(f"写入规则文件失败: {str(e)}", exc_info=True)
-            raise
-    
-    def _validate_classical_rule(self, rule: str) -> Optional[str]:
-        """验证经典规则格式"""
-        try:
-            parts = rule.split(',')
-            if len(parts) < 2:
-                return None
-                
-            rule_type = parts[0]
-            value = parts[1].strip()
-
-            rule = ','.join(part.strip() for part in parts)
-                
-            if rule_type in {'DOMAIN', 'DOMAIN-SUFFIX'}:
-                return rule if DOMAIN_PATTERN.match(value) else None
-            elif rule_type == 'IP-CIDR':
-                return rule if IPV4_CIDR_PATTERN.match(value) else None
-            elif rule_type == 'IP-CIDR6':
-                return rule if IPV6_CIDR_PATTERN.match(value) else None
-            return rule
-        except Exception as e:
-            self.logger.debug(f"规则验证失败: {rule}, 错误: {str(e)}")
-            return None
-
-    def _validate_ipcidr_rule(self, rule: str) -> Optional[str]:
-        """验证 IP-CIDR 规则格式"""
-        if IPV4_CIDR_PATTERN.match(rule):
-            return rule
-        if IPV6_CIDR_PATTERN.match(rule):
-            return rule
-        self.logger.debug(f"IP-CIDR 规则验证失败: {rule}")
-        return None
-
-    def _validate_domain_rule(self, rule: str) -> Optional[str]:
-        """验证域名规则格式"""
-        domain = rule[2:] if rule.startswith('+.') else rule
-        if DOMAIN_PATTERN.match(domain):
-            return rule
-        self.logger.debug(f"域名规则验证失败: {rule}")
-        return None
-
-    def _read_mrs_file(self, input_path: str, behavior: str) -> List[str]:
-        """读取mrs文件"""
-        if not self.mihomo_path:
-            self.logger.warning("未找到 mihomo，无法读取mrs文件")
-            return []
-
-        with tempfile.NamedTemporaryFile(mode='w+', suffix='.txt', delete=False) as tmp_out:
-            output_path = tmp_out.name
-
-        try:
-            cmd = [self.mihomo_path, 'convert-ruleset', behavior, 'mrs', input_path, output_path]
-            result = subprocess.run(cmd, capture_output=True, text=True)
-            
-            if result.returncode != 0:
-                self.logger.error(f"读取mrs失败: {result.stderr}")
-                return []
-            
-            with open(output_path, 'r', encoding='utf-8') as f:
-                return f.read().splitlines()
-                
-        except Exception as e:
-            self.logger.error(f"读取mrs失败: {str(e)}")
-            return []
-        finally:
-            if os.path.exists(output_path):
-                try:
-                    os.unlink(output_path)
-                except OSError as e:
-                    self.logger.debug(f"清理临时文件失败 {output_path}: {e}")
-
-    def _convert_to_mrs(self, input_path: str, output_path: str, behavior: str) -> bool:
-        """将 text 规则文件转换为 mrs 格式"""
-        if not self.mihomo_path:
-            self.logger.error("未找到 mihomo，无法生成 mrs 文件")
-            return False
-            
-        try:
-            cmd = [self.mihomo_path, 'convert-ruleset', behavior, 'text', input_path, output_path]
-            result = subprocess.run(cmd, capture_output=True, text=True)
-            
-            if result.returncode != 0:
-                self.logger.error(f"生成 mrs 失败: {result.stderr}")
-                return False
-            return True
-        except Exception as e:
-            self.logger.error(f"生成 mrs 过程中发生错误: {str(e)}")
-            return False
-
-def main():
-    merger = RulesMerger('config.yaml')
-    merger.merge_rules()
 
 if __name__ == '__main__':
-    main()
+    build_all()
