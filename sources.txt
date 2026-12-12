@@ -1,11 +1,9 @@
-# 保留完整三件套（domain + ipcidr + classical）
+#
 https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/anti_list.txt
 https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/Telegram.txt
-
-# 纯 IP 规则集，只生成 GeoipCN_ipcidr.mrs
+#
 https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/GeoipCN.txt ipcidr
-
-# Web/HTTPS 服务仅保留 domain + classical（砍掉多余 ipcidr）
+#
 https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/Global.txt domain,classical
 https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/GeositeCN.txt domain,classical
 https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/AI.txt domain,classical
