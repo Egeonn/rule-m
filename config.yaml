@@ -1,190 +1,50 @@
-- path: output/reject_domain.mrs
-  format: mrs
-  behavior: domain
-  upstream:
-    anti_list:
-      type: http
-      behavior: classical
-      format: text
-      url: https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/anti_list.txt
-      
-- path: output/reject_ip.mrs
-  format: mrs
-  behavior: ipcidr
-  upstream:
-    anti_list:
-      type: http
-      behavior: classical
-      format: text
-      url: https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/anti_list.txt
-      
-- path: output/Global.mrs
-  format: mrs
-  behavior: domain
-  upstream:
-    Global:
-      type: http
-      behavior: classical
-      format: text
-      url: https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/Global.txt
-- path: output/GeositeCN.mrs
-  format: mrs
-  behavior: domain
-  upstream:
-    Global:
-      type: http
-      behavior: classical
-      format: text
-      url: https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/GeositeCN.txt
-      
-- path: output/geoip_cn.mrs
-  format: mrs
-  behavior: ipcidr
-  upstream:
-    anti_list:
-      type: http
-      behavior: classical
-      format: text
-      url: https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/geoip_cn.txt
-      
-- path: output/AI.mrs
-  format: mrs
-  behavior: domain
-  upstream:
-    AI:
-      type: http
-      behavior: classical
-      format: text
-      url: https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/AI.txt
-      
-- path: output/telegram_domain.mrs
-  format: mrs
-  behavior: domain
-  upstream:
-    Telegram:
-      type: http
-      behavior: classical
-      format: text
-      url: https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/Telegram.txt
-      
-- path: output/telegram_ip.mrs
-  format: mrs
-  behavior: ipcidr
-  upstream:
-    Telegram:
-      type: http
-      behavior: classical
-      format: text
-      url: https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/Telegram.txt
-      
-- path: output/Steam.mrs
-  format: mrs
-  behavior: domain
-  upstream:
-    Steam:
-      type: http
-      behavior: classical
-      format: text
-      url: https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/Steam.txt
-      
+[reject]
+https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/anti_list.txt
 
-- path: output/TikTok.mrs
-  format: mrs
-  behavior: domain
-  upstream:
-    TikTok:
-      type: http
-      behavior: classical
-      format: text
-      url: https://raw.githubusercontent.com/Egeonn/xoxoxxx/refs/heads/idk/Rules/TikTok.txt
-      
+[Global]
+https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/Global.txt
 
-- path: output/X.mrs
-  format: mrs
-  behavior: domain
-  upstream:
-    X:
-      type: http
-      behavior: classical
-      format: text
-      url: https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/X.txt
+[GeositeCN]
+https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/GeositeCN.txt
 
-- path: output/Twitch.mrs
-  format: mrs
-  behavior: domain
-  upstream:
-    Twitch:
-      type: http
-      behavior: classical
-      format: text
-      url: https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/Twitch.txt
+[geoip_cn]
+https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/geoip_cn.txt
 
-- path: output/Emby.mrs
-  format: mrs
-  behavior: domain
-  upstream:
-    Emby:
-      type: http
-      behavior: classical
-      format: text
-      url: https://raw.githubusercontent.com/Egeonn/xoxoxxx/refs/heads/idk/Rules/Emby.txt
+[AI]
+https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/AI.txt
 
-- path: output/Facebook.mrs
-  format: mrs
-  behavior: domain
-  upstream:
-    Facebook:
-      type: http
-      behavior: classical
-      format: text
-      url: https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/Facebook.txt
+[telegram]
+https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/Telegram.txt
 
-- path: output/Microsoft.mrs
-  format: mrs
-  behavior: domain
-  upstream:
-    Microsoft:
-      type: http
-      behavior: classical
-      format: text
-      url: https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/Microsoft.txt
+[Steam]
+https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/Steam.txt
 
-- path: output/Google.mrs
-  format: mrs
-  behavior: domain
-  upstream:
-    Google:
-      type: http
-      behavior: classical
-      format: text
-      url: https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/Google.txt
+[TikTok]
+https://raw.githubusercontent.com/Egeonn/xoxoxxx/refs/heads/idk/Rules/TikTok.txt
 
-- path: output/Apple.mrs
-  format: mrs
-  behavior: domain
-  upstream:
-    Apple:
-      type: http
-      behavior: classical
-      format: text
-      url: https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/Apple.txt
+[X]
+https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/X.txt
 
-- path: output/Spotify.mrs
-  format: mrs
-  behavior: domain
-  upstream:
-    Spotify:
-      type: http
-      behavior: classical
-      format: text
-      url: https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/Spotify.txt
+[Twitch]
+https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/Twitch.txt
 
-- path: output/YouTube.mrs
-  format: mrs
-  behavior: domain
-  upstream:
-    YouTube:
-      type: http
-      behavior: classical
-      format: text
-      url: https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/YouTube.txt
+[Emby]
+https://raw.githubusercontent.com/Egeonn/xoxoxxx/refs/heads/idk/Rules/Emby.txt
+
+[Facebook]
+https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/Facebook.txt
+
+[Microsoft]
+https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/Microsoft.txt
+
+[Google]
+https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/Google.txt
+
+[Apple]
+https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/Apple.txt
+
+[Spotify]
+https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/Spotify.txt
+
+[YouTube]
+https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/YouTube.txt
