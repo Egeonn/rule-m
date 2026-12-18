@@ -15,3 +15,4 @@ https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/Google.txt domai
 https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/Apple.txt domain,classical
 https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/Spotify.txt domain,classical
 https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/YouTube.txt domain,classical
+https://raw.githubusercontent.com/Egeonn/kkk/refs/heads/release/Steam.txt domain,classical
