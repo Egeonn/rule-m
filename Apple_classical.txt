@@ -1,0 +1,3 @@
+DOMAIN-KEYWORD,apple.com.akadns.net
+DOMAIN-KEYWORD,icloud
+DOMAIN-KEYWORD,testflight
